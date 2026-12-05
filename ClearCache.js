@@ -1,51 +1,68 @@
 (function () {
     'use strict';
 
-    function purgeHeavyStorage() {
+    // 1. Легкая очистка при запуске (не ломает активные базы Lampa)
+    function cleanOnStart() {
         try {
-            // 1. Удаляем только временный кэш из localStorage (настройки и закладки не трогаем)
             var keys = [];
             for (var i = 0; i < localStorage.length; i++) {
                 var k = localStorage.key(i);
-                if (k && (k.indexOf('cache_') === 0 || k.indexOf('tmdb_') === 0 || k.indexOf('online_cache') === 0 || k.indexOf('torrent_cache') === 0)) {
+                if (
+                    k &&
+                    (k.indexOf('cache_') === 0 ||
+                        k.indexOf('tmdb_') === 0 ||
+                        k.indexOf('online_cache') === 0 ||
+                        k.indexOf('torrent_cache') === 0)
+                ) {
                     keys.push(k);
                 }
             }
             for (var j = 0; j < keys.length; j++) {
                 localStorage.removeItem(keys[j]);
             }
+            sessionStorage.clear();
+        } catch (e) {}
+    }
 
-            // 2. Чистим Cache Storage (кэш ресурсов движка Tizen)
+    // 2. Полная очистка при выходе/сворачивании (включая IndexedDB и Cache API)
+    function purgeOnExit() {
+        cleanOnStart();
+        try {
             if (window.caches && caches.keys) {
                 caches.keys().then(function (names) {
-                    names.forEach(function (name) {
-                        caches.delete(name);
-                    });
+                    for (var i = 0; i < names.length; i++) {
+                        caches.delete(names[i]);
+                    }
                 });
             }
 
-            // 3. Чистим IndexedDB (именно там накапливаются тяжелые данные, вызывающие краш на Tizen)
             if (window.indexedDB && indexedDB.databases) {
                 indexedDB.databases().then(function (dbs) {
-                    dbs.forEach(function (db) {
-                        if (db.name) indexedDB.deleteDatabase(db.name);
-                    });
+                    for (var i = 0; i < dbs.length; i++) {
+                        if (dbs[i].name) {
+                            indexedDB.deleteDatabase(dbs[i].name);
+                        }
+                    }
                 });
             }
         } catch (e) {}
     }
 
-    // Запускаем очистку при сворачивании или штатном выходе из приложения
+    // Запускаем легкую очистку сразу при старте плагина
+    cleanOnStart();
+
+    // Вешаем полную очистку на сворачивание вкладки ТВ
     document.addEventListener('visibilitychange', function () {
         if (document.visibilityState === 'hidden') {
-            purgeHeavyStorage();
+            purgeOnExit();
         }
     });
 
+    // Вешаем полную очистку на штатный выход из Lampa
     if (window.Lampa && Lampa.Listener) {
         Lampa.Listener.follow('app', function (e) {
             if (e.type === 'destroy' || e.type === 'exit') {
-                purgeHeavyStorage();
+                purgeOnExit();
             }
         });
     }
